@@ -1090,9 +1090,41 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
   const [xiaohongshuBusy, setXiaohongshuBusy] = useState(false);
   const [shoppingMounted, setShoppingMounted] = useState(false);
   const [shoppingBusy, setShoppingBusy] = useState(false);
+  const [chatMounted, setChatMounted] = useState(false);
+  const [activeCallSessionIds, setActiveCallSessionIds] = useState<string[]>([]);
+  const chatCallActive = activeCallSessionIds.length > 0;
+  const chatCallActiveRef = useRef(chatCallActive);
+  chatCallActiveRef.current = chatCallActive;
   if (activeApp === "dwelling" && !dwellingMounted) setDwellingMounted(true);
   if (activeApp === "xiaohongshu" && !xiaohongshuMounted) setXiaohongshuMounted(true);
   if (activeApp === "shopping" && !shoppingMounted) setShoppingMounted(true);
+  if (activeApp === "chat" && !chatMounted) setChatMounted(true);
+
+  useEffect(() => {
+    const onCallChange = (e: Event) => {
+      const detail = (e as CustomEvent<{ sessionId?: string; active?: boolean }>).detail;
+      const sid = detail?.sessionId;
+      if (!sid) return;
+      setActiveCallSessionIds(prev => {
+        const exists = prev.includes(sid);
+        if (detail.active) return exists ? prev : [...prev, sid];
+        return exists ? prev.filter(id => id !== sid) : prev;
+      });
+    };
+    window.addEventListener("chat-active-call-change", onCallChange);
+    return () => window.removeEventListener("chat-active-call-change", onCallChange);
+  }, []);
+
+  useEffect(() => {
+    if (activeApp !== "chat" && chatCallActive) {
+      window.dispatchEvent(new CustomEvent("chat-minimize-active-call"));
+    }
+    if (activeApp !== "chat" && !chatCallActive && chatMounted) {
+      setActiveChatSession(null);
+      setChatInitSessionId(null);
+      setChatMounted(false);
+    }
+  }, [activeApp, chatCallActive, chatMounted]);
   const [widgets, setWidgets] = useState<WidgetInstance[]>([]);
   const [incomingCall, setIncomingCall] = useState<{
     sessionId: string; type: "voice" | "video"; charName: string; charAvatar: string | null; isGroup?: boolean;
@@ -3993,17 +4025,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
     }
 
     if (activeApp === "chat") {
-      return (
-        <PhoneChatApp
-          onClose={() => {
-            setActiveApp(null);
-            setActiveChatSession(null);
-            setChatInitSessionId(null);
-          }}
-          initialSessionId={chatInitSessionId}
-          onSessionChange={setActiveChatSession}
-        />
-      );
+      return null;
     }
 
     if (activeApp === "favorites") {
@@ -4728,7 +4750,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
                   </>
                 ) : (
                   <>
-                    <section className="phone-app-pane" style={activeApp === "dwelling" || activeApp === "xiaohongshu" || activeApp === "shopping" ? { display: "none" } : undefined}>
+                    <section className="phone-app-pane" style={activeApp === "dwelling" || activeApp === "xiaohongshu" || activeApp === "shopping" || activeApp === "chat" ? { display: "none" } : undefined}>
                       {renderAppBody()}
                     </section>
                     {/* DwellingApp stays mounted while generating — auto-unmounts when idle */}
@@ -4771,6 +4793,23 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
                           setShoppingMounted(false);
                         }
                       }}
+                    />
+                  </section>
+                )}
+                {chatMounted && (
+                  <section className="phone-app-pane" style={activeApp !== "chat" ? { display: "none" } : undefined}>
+                    <PhoneChatApp
+                      sceneVisible={activeApp === "chat"}
+                      onClose={() => {
+                        setActiveApp(null);
+                        if (!chatCallActiveRef.current) {
+                          setActiveChatSession(null);
+                          setChatInitSessionId(null);
+                          setChatMounted(false);
+                        }
+                      }}
+                      initialSessionId={chatInitSessionId}
+                      onSessionChange={setActiveChatSession}
                     />
                   </section>
                 )}

@@ -32,7 +32,7 @@ import { formatOfflineTurnXml as formatOfflineTurnXmlShared, buildOfflinePromptH
 import { getStatusRegionConfig, isCustomStatusRegionActive, STATUS_REGION_UPDATED_EVENT } from "@/lib/chat-status-region";
 import { CustomStatusFrame } from "@/components/chat/custom-status-frame";
 import { sendBrowserNotification } from "@/lib/browser-notification";
-import { dispatchChatMessageNotice } from "@/lib/chat-notification-events";
+import { CHAT_OPEN_SESSION_EVENT, dispatchChatMessageNotice } from "@/lib/chat-notification-events";
 import { shouldSendChatInputOnEnter } from "@/lib/chat-input-keyboard";
 import { useChatBottomReserve } from "./use-chat-bottom-reserve";
 import ReactMarkdown from "react-markdown";
@@ -1265,6 +1265,30 @@ export function ChatRoom({ session, onBack, onDeleted, onUserMessageSent, contac
     const [showVideoCall, setShowVideoCall] = useState(false);
     const [callMinimized, setCallMinimized] = useState(false);
     const [callInitiator, setCallInitiator] = useState<"user" | "character">("user");
+
+    useEffect(() => {
+        if (inspection) return;
+        const active = showVoiceCall || showVideoCall;
+        window.dispatchEvent(new CustomEvent("chat-active-call-change", {
+            detail: { sessionId: session.id, active },
+        }));
+        return () => {
+            window.dispatchEvent(new CustomEvent("chat-active-call-change", {
+                detail: { sessionId: session.id, active: false },
+            }));
+        };
+    }, [inspection, session.id, showVoiceCall, showVideoCall]);
+
+    useEffect(() => {
+        if (inspection) return;
+        const onMinimizeActiveCall = () => {
+            if (showVoiceCall || showVideoCall) {
+                setCallMinimized(true);
+            }
+        };
+        window.addEventListener("chat-minimize-active-call", onMinimizeActiveCall);
+        return () => window.removeEventListener("chat-minimize-active-call", onMinimizeActiveCall);
+    }, [inspection, showVoiceCall, showVideoCall]);
     const [callInitiatorName, setCallInitiatorName] = useState<string>("");
     const handledContactCall = useRef<string | null>(null);
     useEffect(() => {
@@ -7557,30 +7581,47 @@ export function ChatRoom({ session, onBack, onDeleted, onUserMessageSent, contac
                 全屏界面还是左侧悬浮窗 */}
             {/* 通话层挂到聊天室的父容器，脱离 session 自定义 CSS 的作用域。
                 这样用户美化 header/footer、定位和 z-index 时不会遮挡通话顶栏/底栏。 */}
-            {wrapperRef.current?.parentElement && showVoiceCall && character && createPortal(
-                <VoiceCallScreen
-                    session={session}
-                    character={character}
-                    initiator={callInitiator}
-                    minimized={callMinimized}
-                    onMinimize={() => setCallMinimized(true)}
-                    onRestore={() => setCallMinimized(false)}
-                    onEnd={() => returnFromCall(() => setShowVoiceCall(false))}
-                />,
-                wrapperRef.current.parentElement,
-            )}
-            {wrapperRef.current?.parentElement && showVideoCall && character && createPortal(
-                <VideoCallScreen
-                    session={session}
-                    character={character}
-                    initiator={callInitiator}
-                    minimized={callMinimized}
-                    onMinimize={() => setCallMinimized(true)}
-                    onRestore={() => setCallMinimized(false)}
-                    onEnd={() => returnFromCall(() => setShowVideoCall(false))}
-                />,
-                wrapperRef.current.parentElement,
-            )}
+            {(() => {
+                const callPortalTarget = (!inspection && typeof document !== "undefined"
+                    ? document.querySelector<HTMLElement>('[data-ui="phone-screen"]')
+                    : null) || wrapperRef.current?.parentElement;
+                if (!callPortalTarget || !character) return null;
+                const handleRestoreCall = () => {
+                    setCallMinimized(false);
+                    if (!inspection) {
+                        window.dispatchEvent(new CustomEvent("open-app", { detail: { appId: "chat", sessionId: session.id } }));
+                        window.dispatchEvent(new CustomEvent(CHAT_OPEN_SESSION_EVENT, { detail: { sessionId: session.id } }));
+                    }
+                };
+                return (
+                    <>
+                        {showVoiceCall && createPortal(
+                            <VoiceCallScreen
+                                session={session}
+                                character={character}
+                                initiator={callInitiator}
+                                minimized={callMinimized}
+                                onMinimize={() => setCallMinimized(true)}
+                                onRestore={handleRestoreCall}
+                                onEnd={() => returnFromCall(() => setShowVoiceCall(false))}
+                            />,
+                            callPortalTarget,
+                        )}
+                        {showVideoCall && createPortal(
+                            <VideoCallScreen
+                                session={session}
+                                character={character}
+                                initiator={callInitiator}
+                                minimized={callMinimized}
+                                onMinimize={() => setCallMinimized(true)}
+                                onRestore={handleRestoreCall}
+                                onEnd={() => returnFromCall(() => setShowVideoCall(false))}
+                            />,
+                            callPortalTarget,
+                        )}
+                    </>
+                );
+            })()}
 
             {!inspection && !offlineMode && <ListeningStatus sessionId={session.id} name={session.isGroup ? session.groupName || "群聊" : character?.name || "对方"} avatar={effectiveCharacterAvatar || undefined} onOpen={() => setShowMusicPanel(true)} />}
             {showMusicPanel && !inspection && wrapperRef.current?.parentElement && createPortal(
