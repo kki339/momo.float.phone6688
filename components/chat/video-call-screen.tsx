@@ -116,13 +116,11 @@ export function VideoCallScreen({ session, character, onEnd, onConnect, initiato
     useEffect(() => { stateRef.current = callState; }, [callState]);
     useEffect(() => { minimizedRef.current = minimized; }, [minimized]);
 
-    // 缩小为悬浮窗：冻结通话——停止监听、打断在播放的语音（摄像头继续保留，方便恢复时不用重新申请权限）
+    // 缩小为悬浮窗：暂停麦克风监听（保持语音正常播放，切出悬浮窗依然能听见角色说话；摄像头继续保留）
     useEffect(() => {
         if (!minimized) return;
         if (sttRef.current) { sttRef.current.abort(); sttRef.current = null; }
         setInterimText("");
-        if (audioAbortRef.current) { audioAbortRef.current(); audioAbortRef.current = null; }
-        if (window.speechSynthesis) window.speechSynthesis.cancel();
     }, [minimized]);
 
     // 来电等待接听：循环振动（开关在聊天主页，iOS 网页不支持自动无效果）
@@ -453,12 +451,7 @@ export function VideoCallScreen({ session, character, onEnd, onConnect, initiato
 
             setSubtitles(prev => [...prev, { id: `ai-${Date.now()}`, role: "assistant", text: displayText }]);
 
-            // 缩小为悬浮窗期间收到的回复：只静默记录文字，不播放语音
-            if (minimizedRef.current) {
-                setCallState("IDLE");
-                return;
-            }
-
+            // 悬浮窗状态下依然正常播放语音，保持通话伴听
             setCallState("AI_SPEAKING");
 
             const voiceConfig = resolveVoiceConfig(session.contactId);
